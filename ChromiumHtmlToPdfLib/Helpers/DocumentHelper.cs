@@ -41,6 +41,7 @@ using AngleSharp.Dom;
 using AngleSharp.Html;
 using AngleSharp.Html.Dom;
 using AngleSharp.Io.Network;
+using ChromiumHtmlToPdfLib.Exceptions;
 using ChromiumHtmlToPdfLib.Loggers;
 using ChromiumHtmlToPdfLib.Settings;
 using Ganss.Xss;
@@ -210,8 +211,9 @@ internal class DocumentHelper: IDisposable
     /// </param>
     /// <param name="safeUrls">A list of safe URL's</param>
     /// <param name="cancellationToken"><see cref="CancellationToken"/></param>
+    /// <param name="isMhtml">Use the isolated full-document policy for extracted MHTML.</param>
     /// <returns></returns>
-    public async Task<SanitizeHtmlResult> SanitizeHtmlAsync(ConvertUri inputUri, HtmlSanitizer? sanitizer, List<string> safeUrls, CancellationToken cancellationToken)
+    public async Task<SanitizeHtmlResult> SanitizeHtmlAsync(ConvertUri inputUri, HtmlSanitizer? sanitizer, List<string> safeUrls, CancellationToken cancellationToken, bool isMhtml = false)
     {
 #if (NETSTANDARD2_0)
         using var webpage = inputUri.IsFile ? OpenFileStream(inputUri.OriginalString) : await OpenDownloadStream(inputUri, false, cancellationToken).ConfigureAwait(false);
@@ -219,7 +221,7 @@ internal class DocumentHelper: IDisposable
         await using var webpage = inputUri.IsFile ? OpenFileStream(inputUri.OriginalString) : await OpenDownloadStream(inputUri, false, cancellationToken).ConfigureAwait(false);
 #endif
         var htmlChanged = false;
-        var context = BrowsingContext.New(Config);
+        var context = BrowsingContext.New(isMhtml ? Configuration.Default.WithCss() : Config);
 
         IDocument document;
 
@@ -229,15 +231,21 @@ internal class DocumentHelper: IDisposable
                 ? await context.OpenAsync(m => m.Content(webpage).Header("Content-Type", $"text/html; charset={inputUri.Encoding.WebName}").Address(inputUri.ToString()), cancel: cancellationToken).ConfigureAwait(false)
                 : await context.OpenAsync(m => m.Content(webpage).Address(inputUri.ToString()), cancel: cancellationToken).ConfigureAwait(false);
         }
+        catch (OperationCanceledException) when (isMhtml && cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception exception)
         {
             _logger?.Error(exception, "Exception occurred in AngleSharp: {exception}", ExceptionHelpers.GetInnerException(exception));
+            if (isMhtml)
+                throw new ConversionException("Could not parse extracted MHTML for sanitization.", exception);
             return new SanitizeHtmlResult(false, inputUri, safeUrls);
         }
 
         _logger?.Info("Sanitizing HTML");
 
-        sanitizer ??= new HtmlSanitizer();
+        sanitizer = isMhtml ? CreateMhtmlSanitizer() : sanitizer ?? new HtmlSanitizer();
 
         void OnSanitizerOnFilterUrl(object? _, FilterUrlEventArgs args)
         {
@@ -280,6 +288,9 @@ internal class DocumentHelper: IDisposable
         {
             _logger?.Warn("Removing tag '{tag}', reason '{reason}'", args.Tag.TagName, args.Reason);
             htmlChanged = true;
+            if (isMhtml && MhtmlDiscardContents.Contains(args.Tag.LocalName))
+                foreach (var child in args.Tag.ChildNodes.ToArray())
+                    args.Tag.RemoveChild(child);
         }
 
         try
@@ -295,17 +306,80 @@ internal class DocumentHelper: IDisposable
             if (document is not IHtmlDocument htmlDocument)
                 throw new InvalidCastException("Could not cast document to IHtmlDocument");
 
-            sanitizer.SanitizeDom(htmlDocument);
-
-            if (!htmlChanged)
+            if (isMhtml)
             {
-                _logger?.Info("HTML did not need any sanitization");
-                return new SanitizeHtmlResult(false, inputUri, safeUrls);
+                var inputDirectory = Path.GetDirectoryName(Path.GetFullPath(inputUri.LocalPath))!;
+                var baseUri = new Uri(inputUri.AbsoluteUri);
+                var pathComparison = Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                foreach (var link in htmlDocument.QuerySelectorAll("link"))
+                {
+                    var href = link.GetAttribute("href");
+                    if (string.IsNullOrWhiteSpace(href) ||
+                        !Uri.TryCreate(baseUri, href, out var target) || !target.IsFile ||
+                        !string.Equals(Path.GetDirectoryName(target.LocalPath), inputDirectory, pathComparison) ||
+                        !File.Exists(target.LocalPath) ||
+                        (File.GetAttributes(target.LocalPath) & FileAttributes.ReparsePoint) != 0)
+                    {
+                        _logger?.Warn("Removing MHTML link with non-local or unavailable target '{href}'", href);
+                        link.Remove();
+                        continue;
+                    }
+
+                    link.SetAttribute("href", Uri.EscapeDataString(Path.GetFileName(target.LocalPath)) + target.Query + target.Fragment);
+                }
+
+                // Data is never enabled as a general URI scheme: only validated image src values
+                // are restored after the sanitizer has processed all HTML and CSS URLs.
+                var images = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var image in htmlDocument.QuerySelectorAll("img[src]"))
+                {
+                    var source = image.GetAttribute("src")!;
+                    if (!SafeRasterDataUri.IsMatch(source)) continue;
+                    var placeholder = "mhtml-image-" + Guid.NewGuid().ToString("N");
+                    images.Add(placeholder, source);
+                    image.SetAttribute("src", placeholder);
+                }
+
+                using var writer = new StringWriter();
+                document.ToHtml(writer, new HtmlMarkupFormatter());
+                var sanitizedHtml = sanitizer.SanitizeDocument(writer.ToString());
+                document = await context.OpenAsync(m => m.Content(sanitizedHtml).Address(inputUri.ToString()), cancel: cancellationToken).ConfigureAwait(false);
+                if (document.QuerySelector("link[href]") != null)
+                    _logger?.Warn("Local MHTML link resources are retained for page layout but their contents are not sanitized; use network restrictions and an isolated environment for untrusted archives");
+                var frames = document.QuerySelectorAll("iframe");
+                if (frames.Length > 0)
+                {
+                    _logger?.Warn("MHTML iframes are retained in a restrictive sandbox; their documents are not sanitized and may load external resources");
+                    foreach (var frame in frames)
+                        frame.SetAttribute("sandbox", string.Empty);
+                }
+                foreach (var image in document.QuerySelectorAll("img[src]"))
+                {
+                    var source = image.GetAttribute("src")!;
+                    if (images.TryGetValue(source, out var original))
+                        image.SetAttribute("src", original);
+                }
             }
+            else
+            {
+                sanitizer.SanitizeDom(htmlDocument);
+
+                if (!htmlChanged)
+                {
+                    _logger?.Info("HTML did not need any sanitization");
+                    return new SanitizeHtmlResult(false, inputUri, safeUrls);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (isMhtml && cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception exception)
         {
             _logger?.Error(exception, "Exception occurred in HtmlSanitizer: {exception}", ExceptionHelpers.GetInnerException(exception));
+            if (isMhtml)
+                throw new ConversionException("Could not sanitize extracted MHTML.", exception);
             return new SanitizeHtmlResult(false, inputUri, safeUrls);
         }
         finally
@@ -340,6 +414,10 @@ internal class DocumentHelper: IDisposable
 
                 foreach (var image in images)
                 {
+                    var sourceAttribute = image.GetAttribute("src");
+                    if (isMhtml && (sourceAttribute == null || sourceAttribute.StartsWith("data:", StringComparison.OrdinalIgnoreCase)))
+                        continue;
+
                     var src = image.Source;
 
                     if (src == null) continue;
@@ -385,8 +463,39 @@ internal class DocumentHelper: IDisposable
         catch (Exception exception)
         {
             _logger?.Error(exception, "Could not write new html file '{path}', error: {exception}", sanitizedOutputFile, ExceptionHelpers.GetInnerException(exception));
+            if (isMhtml)
+                throw new ConversionException("Could not write sanitized MHTML.", exception);
             return new SanitizeHtmlResult(false, inputUri, safeUrls);
         }
+    }
+    #endregion
+
+    #region MHTML sanitizer
+    private static readonly HashSet<string> MhtmlDiscardContents = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "script", "object", "embed", "applet", "base", "meta", "svg", "math", "template", "noscript"
+    };
+
+    private static readonly Regex SafeRasterDataUri = new(
+        @"\Adata:image/(?:png|jpeg|gif|webp)(?:;base64)?,", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static HtmlSanitizer CreateMhtmlSanitizer()
+    {
+        var sanitizer = new HtmlSanitizer { KeepChildNodes = true };
+        foreach (var tag in new[] { "html", "head", "body", "style", "link", "iframe" })
+            sanitizer.AllowedTags.Add(tag);
+        foreach (var tag in MhtmlDiscardContents)
+            sanitizer.AllowedTags.Remove(tag);
+        sanitizer.AllowedAttributes.Add("class");
+        sanitizer.AllowedSchemes.Add("cid");
+        foreach (var property in new[]
+                 {
+                     "display", "flex", "flex-direction", "justify-content", "align-items", "grid",
+                     "grid-template-columns", "gap", "position", "top", "left", "right", "bottom",
+                     "z-index", "box-sizing"
+                 })
+            sanitizer.AllowedCssProperties.Add(property);
+        return sanitizer;
     }
     #endregion
 
@@ -446,7 +555,7 @@ internal class DocumentHelper: IDisposable
             }
             else
             {
-                var trimmed = style!.TrimEnd();
+                var trimmed = style.TrimEnd();
                 if (!trimmed.EndsWith(";"))
                     trimmed += ";";
                 anchor.SetAttribute("style", trimmed + " " + disableStyle);
@@ -1029,7 +1138,11 @@ internal class DocumentHelper: IDisposable
 
                 if (File.Exists(fileName))
                 {
+#if (NETSTANDARD2_0)
                     using var fileStream = OpenFileStream(fileName);
+#else
+                    await using var fileStream = OpenFileStream(fileName);
+#endif
                     return fileStream == null ? null : new MagickImage(fileStream);
                 }
             }

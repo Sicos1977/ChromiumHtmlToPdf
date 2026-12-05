@@ -130,7 +130,7 @@ public class Connection : IDisposable, IAsyncDisposable
     private async Task StartAsync(CancellationToken cancellationToken)
     {
         await OpenWebSocketAsync(cancellationToken).ConfigureAwait(false);
-        _receiveTask = Task.Factory.StartNew(ReceiveLoop, new ReceiveLoopState(_logger, _webSocket, OnMessageReceived, _receiveLoopCts.Token), _receiveLoopCts.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        _receiveTask = Task.Factory.StartNew(ReceiveLoop, new ReceiveLoopState(_logger, _webSocket, OnMessageReceived, _receiveLoopCts.Token), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
     #endregion
 
@@ -171,6 +171,10 @@ public class Connection : IDisposable, IAsyncDisposable
         catch (WebSocketException webSocketException) when (webSocketException.Message == "The remote party closed the WebSocket connection without completing the close handshake.")
         {
             // Ignore
+        }
+        catch (OperationCanceledException) when (state.Token.IsCancellationRequested)
+        {
+            // The receive loop is canceled when the connection is disposed.
         }
         catch (Exception exception) when (exception is not (TaskCanceledException or OperationCanceledException))
         {
@@ -363,10 +367,10 @@ public class Connection : IDisposable, IAsyncDisposable
             _logger?.Info("Websocket connection closed");
 
             WebSocketOnClosed(EventArgs.Empty);
-            _webSocket.Dispose();
-            _logger?.Info("Web socket connection disposed");
         }
 
+        _webSocket.Dispose();
+        _logger?.Info("Web socket connection disposed");
         _disposed = true;
     }
     #endregion

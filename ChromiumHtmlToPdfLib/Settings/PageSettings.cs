@@ -121,7 +121,7 @@ public class PageSettings : ICloneable
     /// <summary>
     ///     The paper format
     /// </summary>
-    public PaperFormat PaperFormat { get; private set; }
+    public PaperFormat PaperFormat { get; internal set; }
 
     /// <summary>
     ///     Generate tagged PDF. Defaults to true.

@@ -118,7 +118,7 @@ public class Options
 
     /// <summary>
     ///     The font size (in pt) to use for the header.
-    /// </summary
+    /// </summary>
     [Option("header-font-size", HelpText = "The font size (in pt) to use for the header.")]
     public double? HeaderFontSize { get; set; }
 

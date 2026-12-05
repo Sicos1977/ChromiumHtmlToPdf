@@ -490,6 +490,7 @@ static class Program
         }
 
         using var converter = new Converter(options.ChromiumLocation, options.ChromiumUserProfile, _logger, browser: browser);
+        converter.DoNotDeleteTempDirectory = true;
         SetConverterSettings(converter, options);
 
         converter.ConvertToPdf(CheckInput(options),

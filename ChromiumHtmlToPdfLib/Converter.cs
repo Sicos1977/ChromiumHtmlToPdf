@@ -35,6 +35,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Management;
@@ -334,7 +335,8 @@ public class Converter : IDisposable, IAsyncDisposable
     ///     set to <c>true</c>
     /// </summary>
     /// <remarks>
-    ///     See https://github.com/mganss/HtmlSanitizer for all the default settings
+    ///     See https://github.com/mganss/HtmlSanitizer for all the default settings.
+    ///     MHTML files use a separate safety policy and do not use this instance.
     /// </remarks>
     public HtmlSanitizer? Sanitizer { get; set; }
 
@@ -797,7 +799,7 @@ public class Converter : IDisposable, IAsyncDisposable
             {
                 if (_chromiumProcess == null) return;
 
-                _logger?.Warn("'{browser}' exited unexpectedly, process id: '{processId}' and process exit time: '{exitTime}'", BrowserName, _chromiumProcess.Id, _chromiumProcess.ExitTime.ToString("yyyy-MM-dd HH:mm:ss.fff"));
+                _logger?.Warn("'{browser}' exited unexpectedly, process id: '{processId}' and process exit time: '{exitTime}'", BrowserName, _chromiumProcess.Id, _chromiumProcess.ExitTime.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture));
 
                 var exception = ExceptionHelpers.GetInnerException(Marshal.GetExceptionForHR(_chromiumProcess.ExitCode));
                 chromeException = $"'{BrowserName}' exited unexpectedly{(!string.IsNullOrWhiteSpace(exception) ? $", {exception}" : string.Empty)}";
@@ -1436,13 +1438,12 @@ public class Converter : IDisposable, IAsyncDisposable
         var safeUrls = new List<string>();
         var inputUri = input as ConvertUri;
         var html = input as string;
+        var ext = inputUri != null && inputUri.IsFile ? Path.GetExtension(inputUri.OriginalString) : string.Empty;
 
         if (inputUri != null && inputUri.IsFile)
         {
             if (!File.Exists(inputUri.OriginalString))
                 throw new FileNotFoundException($"The file '{inputUri.OriginalString}' does not exists");
-
-            var ext = Path.GetExtension(inputUri.OriginalString);
 
             switch (ext.ToLowerInvariant())
             {
@@ -1477,16 +1478,46 @@ public class Converter : IDisposable, IAsyncDisposable
         {
             if (inputUri != null)
             {
-                if (inputUri.IsFile && CheckForPreWrap(inputUri, out var preWrapFile))
+                DirectoryInfo? mhtmlDirectory = null;
+                var isMhtml = inputUri.IsFile && (string.Equals(ext, ".mht", StringComparison.OrdinalIgnoreCase) ||
+                                                  string.Equals(ext, ".mhtml", StringComparison.OrdinalIgnoreCase));
+                var processMhtmlDirectly = isMhtml && !SanitizeHtml;
+                if (isMhtml && SanitizeHtml)
+                {
+                    mhtmlDirectory = GetTempDirectory;
+                    inputUri = new ConvertUri(MhtmlExtractor.Extract(inputUri.LocalPath, mhtmlDirectory, _logger), System.Text.Encoding.UTF8);
+                    _logger?.Info("Extracted MHTML file '{path}' to temporary directory '{tempDir}'", inputUri.LocalPath, mhtmlDirectory.FullName);
+                    _logger?.Info("Setting print background to true and paper format to FitPageToContent", inputUri.LocalPath);
+                    pageSettings.PrintBackground = true;
+                    pageSettings.PaperFormat = PaperFormat.FitPageToContent;
+                }
+                else if (processMhtmlDirectly)
+                {
+                    _logger?.Info("Loading MHTML directly in the browser because HTML sanitization is disabled");
+                    if (PreWrapExtensions.Contains(ext, StringComparison.InvariantCultureIgnoreCase) || ImageResize || ImageRotate ||
+                        _linkBlacklist?.Count > 0 || pageSettings.PaperFormat == PaperFormat.FitPageToContent)
+                        _logger?.Warn("HTML preprocessing is skipped for MHTML when HTML sanitization is disabled");
+                }
+
+                if (!processMhtmlDirectly && inputUri.IsFile && CheckForPreWrap(inputUri, out var preWrapFile, mhtmlDirectory))
                 {
                     inputUri = new ConvertUri(preWrapFile);
                     _logger?.Info("Adding url '{url}' to the safe url list", inputUri);
                     safeUrls.Add(inputUri.ToString());
                 }
 
-                if (ImageResize || ImageRotate || SanitizeHtml || _linkBlacklist?.Count > 0 || pageSettings.PaperFormat == PaperFormat.FitPageToContent)
+                if (!processMhtmlDirectly && (ImageResize || ImageRotate || SanitizeHtml || _linkBlacklist?.Count > 0 || pageSettings.PaperFormat == PaperFormat.FitPageToContent))
                 {
-                    using var documentHelper = new DocumentHelper(GetTempDirectory, _useCache, GetCacheDirectory, _cacheSize, WebProxy, ImageLoadTimeout, _logger);
+                    using var documentHelper = new DocumentHelper(mhtmlDirectory ?? GetTempDirectory, _useCache, GetCacheDirectory, _cacheSize, WebProxy, ImageLoadTimeout, _logger);
+
+                    if (isMhtml && SanitizeHtml)
+                    {
+                        _logger?.Info("Using the MHTML full-document sanitizer to preserve page content and layout while removing unsafe HTML and CSS");
+                        var result = await documentHelper.SanitizeHtmlAsync(inputUri, null, safeUrls, cancellationToken, true).ConfigureAwait(false);
+                        _logger?.Info("Sanitization was successful changing input uri '{inputUri}' to '{outputUri}'", inputUri, result.OutputUri);
+                        inputUri = result.OutputUri;
+                        safeUrls = result.SafeUrls;
+                    }
 
                     if (_linkBlacklist?.Count > 0)
                     {
@@ -1500,7 +1531,7 @@ public class Converter : IDisposable, IAsyncDisposable
                         }
                     }
 
-                    if (SanitizeHtml)
+                    if (SanitizeHtml && !isMhtml)
                     {
                         var result = await documentHelper.SanitizeHtmlAsync(inputUri, Sanitizer, safeUrls, cancellationToken).ConfigureAwait(false);
                         if (result.Success)
@@ -1575,7 +1606,7 @@ public class Converter : IDisposable, IAsyncDisposable
             if (!string.IsNullOrWhiteSpace(waitForWindowStatus))
             {
                 _logger?.Info("Waiting for window.status '{status}' or a timeout of '{timeout}' milliseconds", waitForWindowStatus, waitForWindowsStatusTimeout);
-                var match = await _browser.WaitForWindowStatusAsync(waitForWindowStatus!, waitForWindowsStatusTimeout, cancellationToken).ConfigureAwait(false);
+                var match = await _browser.WaitForWindowStatusAsync(waitForWindowStatus, waitForWindowsStatusTimeout, cancellationToken).ConfigureAwait(false);
                 if (!match)
                     _logger?.Info("Waiting timed out");
                 else
@@ -2721,8 +2752,9 @@ public class Converter : IDisposable, IAsyncDisposable
     /// </summary>
     /// <param name="inputFile"></param>
     /// <param name="outputFile"></param>
+    /// <param name="tempDirectory">An existing temporary directory, if available.</param>
     /// <returns></returns>
-    private bool CheckForPreWrap(ConvertUri inputFile, out string outputFile)
+    private bool CheckForPreWrap(ConvertUri inputFile, out string outputFile, DirectoryInfo? tempDirectory = null)
     {
         outputFile = inputFile.OriginalString;
 
@@ -2734,7 +2766,7 @@ public class Converter : IDisposable, IAsyncDisposable
         if (!PreWrapExtensions.Contains(ext, StringComparison.InvariantCultureIgnoreCase))
             return false;
 
-        var preWrapper = new PreWrapper(GetTempDirectory, _logger) { InstanceId = InstanceId };
+        var preWrapper = new PreWrapper(tempDirectory ?? GetTempDirectory, _logger) { InstanceId = InstanceId };
         outputFile = preWrapper.WrapFile(inputFile.OriginalString, inputFile.Encoding);
         return true;
     }

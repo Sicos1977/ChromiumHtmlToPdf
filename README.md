@@ -67,6 +67,18 @@ await converter.ConvertToPdfAsync(new Uri("http://www.google.nl"), @"c:\google.p
 System.Diagnostics.Process.Start(@"c:\google.pdf");
 ```
 
+Local `.mht` and `.mhtml` files are loaded directly by Chromium when `SanitizeHtml` is disabled. HTML preprocessing options such as link blacklisting, image validation, fit-to-content and pre-wrapping are skipped for these files in that case, with a warning when a logger is configured.
+
+When `SanitizeHtml` is enabled, MHTML is extracted before conversion, including archived HTML, CSS and resources. Extraction uses the converter's temporary directory; `TempDirectory` controls its location and `DoNotDeleteTempDirectory` retains it for debugging. Extracted MHTML uses a separate full-document HtmlSanitizer policy rather than the optional `Converter.Sanitizer`: it retains document structure, inline style sheets, CSS classes and the children of unknown containers, while removing active elements and their contents. Only PNG, JPEG, GIF and WebP data URLs in image `src` attributes are retained; other `data:` URLs are removed. Sanitizer removals are logged as for ordinary HTML, and failures abort the conversion. The existing HtmlSanitizer NuGet dependency supplies this policy.
+
+This policy cannot guarantee identical layout or eliminate every CSS-based risk: custom elements are unwrapped, SVG is removed, and unsupported inline CSS rules and properties are filtered. Link elements are retained only when their `href` resolves to an existing, non-symbolic-link file in the same directory as the extracted HTML; other links are removed and logged. Unsafe attributes are still filtered. The contents of linked files are not sanitized: in particular, linked stylesheets may contain unfiltered CSS or load external resources. A warning is logged when links are retained.
+
+Iframes are retained with an empty `sandbox` attribute, regardless of the archive's sandbox settings. This blocks scripts, forms and top-level navigation, but can change iframe functionality. Unsafe attributes and URL schemes, including `srcdoc` and `data:` sources, are removed. Frame documents are not sanitized and can load external resources or contain unfiltered CSS; a warning is logged. Sanitize untrusted documents in an isolated environment with appropriate network restrictions, and do not enable custom JavaScript for them.
+
+For HTML and CSS parts, the extractor uses the MIME charset first, then a Unicode BOM, then an HTML meta charset (within the first 1024 bytes) or CSS `@charset`. If none is present, it tries UTF-8 and falls back to ISO-8859-1 for invalid UTF-8. Unsupported declared charsets and invalid bytes for a declared encoding produce an error. Rewritten HTML and CSS are saved as UTF-8.
+
+When a logger is supplied to the converter, extraction logs include the output directory, MIME part locations and output files, transfer encodings, and selected text encodings. These details may contain paths or URLs from the archive.
+
 ### Enable extra logging when having weird issues with Chrome or Edge
 
 When Chromium exits unexpectedly it does this most of the time without giving a meaningfull error. 

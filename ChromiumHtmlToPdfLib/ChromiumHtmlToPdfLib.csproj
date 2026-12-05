@@ -2,12 +2,12 @@
 
   <PropertyGroup>
     <TargetFrameworks>netstandard2.0;netstandard2.1</TargetFrameworks>
-    <Version>5.3.0</Version>
+    <Version>5.4.0</Version>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <Description>ChromiumHtmlToPdf is a 100% managed C# library that can be used to convert HTML to PDF or PNG format with the use of Google Chrome or Microsoft Edge</Description>
-    <Copyright>(C)2017-2026 Kees van Spelde</Copyright>
-    <PackageReleaseNotes>- Added the option to disable (make non-clickable) links in the HTML before conversion through the new SetLinkBlacklist method and the --link-blacklist command line option
-- Updated nuget packages</PackageReleaseNotes>
+    <Copyright>(C)2017-2027 Kees van Spelde</Copyright>
+    <PackageReleaseNotes>- Updated nuget packages
+- Made custom sanitizer for mhtml files because they are different than normal html files</PackageReleaseNotes>
     <PackageProjectUrl>https://github.com/Sicos1977/ChromiumHtmlToPdf</PackageProjectUrl>
     <RepositoryUrl>https://github.com/Sicos1977/ChromiumHtmlToPdf</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
@@ -30,17 +30,17 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="AngleSharp.Io" Version="1.2.0" />
-    <PackageReference Include="HtmlSanitizer" Version="9.2.1039" />
-    <PackageReference Include="Magick.NET-Q8-AnyCPU" Version="15.0.0" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.14" />
+    <PackageReference Include="AngleSharp.Io" Version="1.4.0" />
+    <PackageReference Include="HtmlSanitizer" Version="11.0.75" />
+    <PackageReference Include="Magick.NET-Q8-AnyCPU" Version="15.1.1" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="11.0.0" />
     <PackageReference Include="Microsoft.Win32.Registry" Version="5.0.0" />
-    <PackageReference Include="PolySharp" Version="1.16.0">
+    <PackageReference Include="PolySharp" Version="1.17.1">
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
-    <PackageReference Include="System.Management" Version="10.0.14" />
-    <PackageReference Include="System.Runtime.Caching" Version="10.0.14" />
-    <PackageReference Include="System.Text.Json" Version="10.0.14" />
+    <PackageReference Include="System.Management" Version="11.0.0" />
+    <PackageReference Include="System.Runtime.Caching" Version="11.0.0" />
+    <PackageReference Include="System.Text.Json" Version="11.0.0" />
     <PackageReference Include="UTF.Unknown" Version="2.8.0" />
   </ItemGroup>
 
