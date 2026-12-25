@@ -565,7 +565,7 @@ internal class Browser : IDisposable, IAsyncDisposable
     /// <param name="cancellationToken"><see cref="CancellationToken"/></param>
     /// <returns><c>true</c> when window status matched, <c>false</c> when timing out</returns>
     /// <exception cref="ChromiumException">Raised when an error is returned by Chromium</exception>
-    public async Task<bool> WaitForWindowStatusAsync(string status, int timeout, CancellationToken cancellationToken)
+    public async Task<bool> WaitForWindowStatusAsync(string? status, int timeout, CancellationToken cancellationToken)
     {
         var message = new Message { Method = "Runtime.evaluate" };
         message.AddParameter("expression", "window.status;");
