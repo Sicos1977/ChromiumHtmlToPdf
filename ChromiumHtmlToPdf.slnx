@@ -2,6 +2,19 @@
   <Folder Name="/Solution Items/">
     <File Path=".editorconfig" />
   </Folder>
+  <Folder Name="/.github/">
+    <File Path=".github/copilot-instructions.md" />
+    <File Path=".github/FUNDING.yml" />
+    <File Path=".github/workflows/generate_documentation.yml" />
+  </Folder>
+  <Folder Name="/Docs/">
+    <File Path="Docs/build.bat" />
+    <File Path="Docs/docfx.json" />
+    <File Path="Docs/index.md" />
+    <File Path="Docs/metadata.bat" />
+    <File Path="Docs/serve.bat" />
+    <File Path="Docs/toc.yml" />
+  </Folder>
   <Project Path="ChromiumHtmlToPdfConsole/ChromiumHtmlToPdfConsole.csproj" />
   <Project Path="ChromiumHtmlToPdfLib/ChromiumHtmlToPdfLib.csproj" />
 </Solution>

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://raw.githubusercontent.com/dotnet/docfx/main/schemas/docfx.schema.json",
+  "metadata": [
+    {
+      "src": [
+        {
+          "src": "../ChromiumHtmlToPdfLib",
+          "files": ["ChromiumHtmlToPdfLib.csproj"]
+        }
+      ],
+      "dest": "api",
+      "properties": {
+        "TargetFramework": "netstandard2.1"
+      }
+    }
+  ],
+  "build": {
+    "content": [
+      {
+        "files": ["api/**.yml", "*.md", "toc.yml"]
+      }
+    ],
+    "output": "_site",
+    "template": ["default", "modern"],
+    "globalMetadata": {
+      "_appName": "ChromiumHtmlToPdf",
+      "_appTitle": "ChromiumHtmlToPdf documentation",
+      "_appFooter": "ChromiumHtmlToPdf",
+      "_enableSearch": true
+    }
+  }
+}
