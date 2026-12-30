@@ -2,12 +2,13 @@
 
   <PropertyGroup>
     <TargetFrameworks>netstandard2.0;netstandard2.1</TargetFrameworks>
-    <Version>5.4.0</Version>
+    <Version>5.5.0</Version>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <Description>ChromiumHtmlToPdf is a 100% managed C# library that can be used to convert HTML to PDF or PNG format with the use of Google Chrome or Microsoft Edge</Description>
     <Copyright>(C)2017-2027 Kees van Spelde</Copyright>
-    <PackageReleaseNotes>- Updated nuget packages
-- Made custom sanitizer for mhtml files because they are different than normal html files</PackageReleaseNotes>
+    <PackageReleaseNotes>- Added a configurable DevToolsActivePort timeout for Chromium user profiles; when unset, the conversion timeout or 10 seconds is used.
+- Added configurable browser startup retries, defaulting to one retry. Conversion failures are not retried.
+- Improved startup timeout handling and cleanup of failed browser processes and WebSocket connections.</PackageReleaseNotes>
     <PackageProjectUrl>https://github.com/Sicos1977/ChromiumHtmlToPdf</PackageProjectUrl>
     <RepositoryUrl>https://github.com/Sicos1977/ChromiumHtmlToPdf</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
@@ -20,8 +21,8 @@
     <Company>Magic-Sessions</Company>
     <SignAssembly>False</SignAssembly>
     <AssemblyOriginatorKeyFile>ChromiumHtmlToPdf.snk</AssemblyOriginatorKeyFile>
-    <AssemblyVersion>5.3.0.0</AssemblyVersion>
-    <FileVersion>5.3.0.0</FileVersion>
+    <AssemblyVersion>5.5.0.0</AssemblyVersion>
+    <FileVersion>5.5.0.0</FileVersion>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <DocumentationFile>bin\$(Configuration)\$(TargetFramework)\$(AssemblyName).xml</DocumentationFile>
     <PackageReadmeFile>README.md</PackageReadmeFile>
@@ -31,7 +32,7 @@
 
   <ItemGroup>
     <PackageReference Include="AngleSharp.Io" Version="1.4.0" />
-    <PackageReference Include="HtmlSanitizer" Version="11.0.103" />
+    <PackageReference Include="HtmlSanitizer" Version="11.0.113" />
     <PackageReference Include="Magick.NET-Q8-AnyCPU" Version="15.1.2" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="11.0.1" />
     <PackageReference Include="Microsoft.Win32.Registry" Version="5.0.0" />

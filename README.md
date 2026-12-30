@@ -20,7 +20,7 @@ Convert HTML, web pages and local files to PDF or PNG using a headless Google Ch
 ## Requirements
 
 - Library target frameworks: **.NET Standard 2.0 and 2.1**. The consuming application must support the target selected by NuGet.
-- Console application: **.NET 10** runtime; building the solution requires a compatible .NET SDK.
+- Console application: **.NET 10** runtime for the platform-independent download; the Windows x64 download includes the runtime. Building the solution requires a compatible .NET SDK.
 - Google Chrome or Microsoft Edge must be installed and accessible to the application. An explicit executable path can be passed to `Converter` when automatic discovery is unsuitable.
 
 ## Installation
@@ -64,7 +64,21 @@ When a logger is supplied to the converter, extraction logs include the output d
 
 ## Command line
 
-Build the console project with the .NET 11 SDK, then run it with Chrome or Edge available:
+For Windows x64, [download the self-contained console application](https://github.com/Sicos1977/ChromiumHtmlToPdf/releases/latest/download/ChromiumHtmlToPdfConsole-win-x64.zip). Extract the ZIP and run the executable from the extracted directory; no separate .NET runtime is required:
+
+```shell
+ChromiumHtmlToPdfConsole.exe --input https://example.com --output example.pdf --browser chrome
+```
+
+For Windows, Linux or macOS, you can instead [download the platform-independent console application](https://github.com/Sicos1977/ChromiumHtmlToPdf/releases/latest/download/ChromiumHtmlToPdfConsole.zip). Extract the ZIP and run it with the .NET 10 runtime installed:
+
+```shell
+dotnet ChromiumHtmlToPdfConsole.dll --input https://example.com --output example.pdf --browser chrome
+```
+
+Both downloads require Chrome or Edge. The ZIPs are added automatically when a release is published. Prereleases are available from the [releases page](https://github.com/Sicos1977/ChromiumHtmlToPdf/releases), but are not included in the latest stable download links.
+
+Alternatively, build the console project with the .NET 11 SDK and run it from the repository:
 
 ```shell
 dotnet run --project ChromiumHtmlToPdfConsole -- --input https://example.com --output example.pdf --browser chrome

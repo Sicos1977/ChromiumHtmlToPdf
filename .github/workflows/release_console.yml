@@ -1,0 +1,43 @@
+name: Publish console release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  publish-console:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          persist-credentials: false
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Publish console application
+        run: dotnet publish ChromiumHtmlToPdfConsole/ChromiumHtmlToPdfConsole.csproj --configuration Release --no-self-contained -p:UseAppHost=false --output "$RUNNER_TEMP/console-publish"
+
+      - name: Create console ZIP
+        working-directory: ${{ runner.temp }}/console-publish
+        run: zip -r "$RUNNER_TEMP/ChromiumHtmlToPdfConsole.zip" .
+
+      - name: Publish self-contained Windows x64 console
+        run: dotnet publish ChromiumHtmlToPdfConsole/ChromiumHtmlToPdfConsole.csproj --configuration Release --runtime win-x64 --self-contained true --output "$RUNNER_TEMP/console-publish-win-x64"
+
+      - name: Create Windows ZIP
+        working-directory: ${{ runner.temp }}/console-publish-win-x64
+        run: zip -r "$RUNNER_TEMP/ChromiumHtmlToPdfConsole-win-x64.zip" .
+
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/ChromiumHtmlToPdfConsole.zip" "$RUNNER_TEMP/ChromiumHtmlToPdfConsole-win-x64.zip" --clobber

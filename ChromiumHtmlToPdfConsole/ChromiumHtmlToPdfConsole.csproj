@@ -4,8 +4,8 @@
     <TargetFramework>net10.0</TargetFramework>
     <StartupObject>ChromiumHtmlToPdfConsole.Program</StartupObject>
     <ApplicationIcon />
-    <AssemblyVersion>4.3.1.0</AssemblyVersion>
-    <Version>4.3.1</Version>
+    <AssemblyVersion>5.5.0.0</AssemblyVersion>
+    <Version>5.5.0</Version>
     <Company>Magic-Sessions</Company>
     <Authors>Kees van Spelde</Authors>
     <Copyright>(C)2017-2024 Kees van Spelde</Copyright>
@@ -16,13 +16,14 @@
     <RepositoryType>NuGet</RepositoryType>
     <PackageTags>convert html pdf chrome edge</PackageTags>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
-    <PackageReleaseNotes>
-    </PackageReleaseNotes>
+    <PackageReleaseNotes>- Added --dev-tools-active-port-timeout to configure the DevToolsActivePort wait when using a Chromium user profile (default 10000 ms).
+- Added --retries to configure browser startup retries (default 1; 0 disables retries). Conversion failures are not retried.
+- Improved startup timeout handling and cleanup of failed browser processes and WebSocket connections.</PackageReleaseNotes>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageId />
     <AssemblyName>ChromiumHtmlToPdfConsole</AssemblyName>
     <RootNamespace>ChromiumHtmlToPdfConsole</RootNamespace>
-    <FileVersion>4.3.1.0</FileVersion>
+    <FileVersion>5.5.0.0</FileVersion>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <PackAsTool>True</PackAsTool>
