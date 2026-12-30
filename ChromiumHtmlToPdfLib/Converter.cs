@@ -534,12 +534,13 @@ public class Converter : IDisposable, IAsyncDisposable
 
     /// <summary>
     ///     Timeout in milliseconds for the DevToolsActivePort file. When null, the conversion timeout
-    ///     is used, or 10000 milliseconds if no conversion timeout is specified.
+    ///     is used, or 10000 milliseconds if no conversion timeout is specified. Applies when a
+    ///     Chromium user profile is supplied.
     /// </summary>
     public int? DevToolsActivePortTimeout { get; set; }
 
     /// <summary>
-    ///     Number of browser startup retries. Set to zero to disable retries.
+    ///     Number of browser startup retries. Defaults to one; set to zero to disable retries.
     /// </summary>
     public int MaxRetries { get; set; } = 1;
 
@@ -683,6 +684,7 @@ public class Converter : IDisposable, IAsyncDisposable
         _logger?.Info("Starting '{browser}' from location '{exePath}' with working directory '{workingDirectory}'", BrowserName, _chromiumExeFileName, workingDirectory);
 
         _chromiumProcess = new Process();
+        var chromiumProcess = _chromiumProcess;
         var processStartInfo = new ProcessStartInfo
         {
             FileName = _chromiumExeFileName,
@@ -814,10 +816,11 @@ public class Converter : IDisposable, IAsyncDisposable
         {
             try
             {
-                if (_chromiumProcess == null) return;
-
-                _logger?.Warn("'{browser}' exited unexpectedly, process id: '{processId}' and process exit time: '{exitTime}'", BrowserName, _chromiumProcess.Id, _chromiumProcess.ExitTime.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture));
-
+                _logger?.Warn("'{browser}' exited unexpectedly, process id: '{processId}' and process exit time: '{exitTime}'", BrowserName, chromiumProcess.Id, chromiumProcess.ExitTime.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture));
+            }
+            catch (Exception exception)
+            {
+                _logger?.Warn("Could not read the exited '{browser}' process details: {error}", BrowserName, exception.Message);
             }
             finally
             {

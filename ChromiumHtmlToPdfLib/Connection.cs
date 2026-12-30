@@ -273,7 +273,7 @@ public class Connection : IDisposable, IAsyncDisposable
 
             await _webSocket.SendAsync(MessageToBytes(message), WebSocketMessageType.Text, true, linkedCts.Token).ConfigureAwait(false);
 
-            tcs.Task.Wait(linkedCts.Token);
+            tcs.Task.Wait(cancellationToken);
 
             return tcs.Task.Result;
         }

@@ -112,7 +112,9 @@ internal class Browser : IDisposable, IAsyncDisposable
             var message = new Message { Method = "Target.createTarget" };
             message.Parameters.Add("url", "about:blank");
 
-            var result = await browserConnection.SendForResponseAsync(message, cancellationToken).ConfigureAwait(false);
+            using var timeoutCts = new CancellationTokenSource(timeout);
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
+            var result = await browserConnection.SendForResponseAsync(message, linkedCts.Token).ConfigureAwait(false);
             var page = Page.FromJson(result);
             var pageUrl = $"{browser.Scheme}://{browser.Host}:{browser.Port}/devtools/page/{page.Result.TargetId}";
 
