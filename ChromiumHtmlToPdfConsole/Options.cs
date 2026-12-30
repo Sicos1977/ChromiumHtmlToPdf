@@ -351,6 +351,20 @@ public class Options
     public int? Timeout { get; set; }
 
     /// <summary>
+    ///     The timeout in milliseconds for waiting for DevToolsActivePort.
+    /// </summary>
+    [Option("dev-tools-active-port-timeout", Required = false, Default = 10000,
+        HelpText = "The timeout in milliseconds for waiting for DevToolsActivePort (default 10000)")]
+    public int DevToolsActivePortTimeout { get; set; }
+
+    /// <summary>
+    ///     The number of browser startup retries.
+    /// </summary>
+    [Option("retries", Required = false, Default = 1,
+        HelpText = "The number of browser startup retries; 0 disables retries (default 1)")]
+    public int Retries { get; set; }
+
+    /// <summary>
     ///     The time to wait in milliseconds for media (stylesheets, images and sub frames) to load after the dom content has
     ///     been loaded. When the timeout is exceeded the tool will start the conversion.
     /// </summary>
