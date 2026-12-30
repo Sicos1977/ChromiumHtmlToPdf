@@ -421,6 +421,8 @@ static class Program
 
         converter.DiskCacheDisabled = options.DiskCacheDisabled;
         converter.ImageLoadTimeout = options.ImageLoadTimeout;
+        converter.DevToolsActivePortTimeout = options.DevToolsActivePortTimeout;
+        converter.MaxRetries = options.Retries;
 
         if (options.NoMargins)
             converter.AddChromiumArgument("--no-margins");

@@ -533,6 +533,17 @@ public class Converter : IDisposable, IAsyncDisposable
     public int WebSocketTimeout { get; set; } = 30000;
 
     /// <summary>
+    ///     Timeout in milliseconds for the DevToolsActivePort file. When null, the conversion timeout
+    ///     is used, or 10000 milliseconds if no conversion timeout is specified.
+    /// </summary>
+    public int? DevToolsActivePortTimeout { get; set; }
+
+    /// <summary>
+    ///     Number of browser startup retries. Set to zero to disable retries.
+    /// </summary>
+    public int MaxRetries { get; set; } = 1;
+
+    /// <summary>
     ///     Bij default we wait for the Page.loadEventFired to determine that the page is loaded.
     ///     In most cases this works fine but when you have a page that is loading a lot of interactive
     ///     resources this can sometimes result in a blank page. To prevent this you can set this to <c>true</c>
@@ -633,8 +644,10 @@ public class Converter : IDisposable, IAsyncDisposable
     /// <exception cref="ChromiumException"></exception>
     private async Task StartChromiumHeadlessAsync(CancellationToken cancellationToken)
     {
-        if (cancellationToken == CancellationToken.None)
-            cancellationToken = new CancellationTokenSource().Token;
+        if (MaxRetries < 0)
+            throw new ArgumentOutOfRangeException(nameof(MaxRetries));
+        if (DevToolsActivePortTimeout <= 0)
+            throw new ArgumentOutOfRangeException(nameof(DevToolsActivePortTimeout));
 
         if (IsChromiumRunning)
         {
@@ -642,6 +655,29 @@ public class Converter : IDisposable, IAsyncDisposable
             return;
         }
 
+        for (var attempt = 0; ; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                await StartChromiumAttemptAsync(cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            catch (Exception exception)
+            {
+                var retry = exception is ChromiumException && !cancellationToken.IsCancellationRequested && attempt < MaxRetries;
+                await CleanupFailedStartupAsync().ConfigureAwait(false);
+                if (!retry)
+                    throw;
+
+                _logger?.Warn("'{browser}' startup failed: {error}. Retrying ({attempt}/{maxRetries})", BrowserName, exception.Message, attempt + 1, MaxRetries);
+                await Task.Delay(1000, cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task StartChromiumAttemptAsync(CancellationToken cancellationToken)
+    {
         var workingDirectory = Path.GetDirectoryName(_chromiumExeFileName);
 
         _logger?.Info("Starting '{browser}' from location '{exePath}' with working directory '{workingDirectory}'", BrowserName, _chromiumExeFileName, workingDirectory);
@@ -702,31 +738,32 @@ public class Converter : IDisposable, IAsyncDisposable
                 _logger?.Warn("Ignoring password and loading user profile because this is only supported on Windows");
         }
 
-        using var chromiumWaitSignal = new SemaphoreSlim(0, 1);
+        var devToolsEndpoint = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         // Cancelled when the Chromium process exits so that we stop waiting for the
         // DevToolsActivePort file (which will never be created when the process crashes)
         using var chromiumExitedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
-        string? chromeException = null;
+        var started = false;
         try
         {
             if (!_userProfileSet)
             {
                 _chromiumProcess.ErrorDataReceived += OnChromiumProcessOnErrorDataReceived;
-                _chromiumProcess.EnableRaisingEvents = true;
                 processStartInfo.UseShellExecute = false;
                 processStartInfo.RedirectStandardError = true;
             }
             else if (File.Exists(_devToolsActivePortFile))
                 File.Delete(_devToolsActivePortFile!);
 
+            _chromiumProcess.EnableRaisingEvents = true;
             _chromiumProcess.StartInfo = processStartInfo;
             _chromiumProcess.Exited += OnChromiumProcessOnExited;
 
             try
             {
                 _chromiumProcess.Start();
+                started = true;
             }
             catch (Exception exception)
             {
@@ -737,47 +774,30 @@ public class Converter : IDisposable, IAsyncDisposable
             _logger?.Info("'{browser}' process started", BrowserName);
 
             if (!_userProfileSet)
-                // connection will be established by OnChromiumProcessOnErrorDataReceived callback
-                // as we cannot call ReadDevToolsActiveFileAsync without profile path set
+            {
                 _chromiumProcess.BeginErrorReadLine();
-            else
-            {
-                try
-                {
-                    var lines = await ReadDevToolsActiveFileAsync(chromiumExitedCts.Token).ConfigureAwait(false);
-                    var uri = new Uri($"ws://127.0.0.1:{lines[0]}{lines[1]}");
-                    // DevToolsActivePort
-                    await ConnectToDevProtocol(uri, "dev tools active port file", cancellationToken).ConfigureAwait(false);
+                var timeout = _conversionTimeout ?? 30000;
+                var completed = await Task.WhenAny(devToolsEndpoint.Task, Task.Delay(timeout, chromiumExitedCts.Token)).ConfigureAwait(false);
+                chromiumExitedCts.Token.ThrowIfCancellationRequested();
+                if (completed != devToolsEndpoint.Task)
+                    throw new ChromiumException($"A timeout of '{timeout}' milliseconds exceeded, could not make a connection to the Chromium dev tools");
 
-                    try
-                    {
-                        chromiumWaitSignal.Release();
-                    }
-                    catch
-                    {
-                        // Ignore 
-                    }
-                }
-                catch (OperationCanceledException) when (chromiumExitedCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-                {
-                    // The Chromium process exited before the DevToolsActivePort file could be read,
-                    // stop waiting. The exit handler has set 'chromeException' which is thrown below
-                    _logger?.Warn("Stopped waiting for the DevToolsActivePort file because the '{browser}' process exited", BrowserName);
-                }
-            }
-
-            if (_conversionTimeout.HasValue)
-            {
-                var result = await chromiumWaitSignal.WaitAsync(_conversionTimeout.Value, cancellationToken).ConfigureAwait(false);
-                if (!result)
-                    throw new ChromiumException($"A timeout of '{_conversionTimeout.Value}' milliseconds exceeded, could not make a connection to the Chromium dev tools");
+                await ConnectToDevProtocol(new Uri(await devToolsEndpoint.Task.ConfigureAwait(false)), "data received from error stream", chromiumExitedCts.Token).ConfigureAwait(false);
             }
             else
             {
-                var result = await chromiumWaitSignal.WaitAsync(30000, cancellationToken).ConfigureAwait(false);
-                if (!result)
-                    throw new ChromiumException("A timeout of '30' seconds exceeded, could not make a connection to the Chromium dev tools");
+                var lines = await ReadDevToolsActiveFileAsync(chromiumExitedCts.Token).ConfigureAwait(false);
+                var uri = new Uri($"ws://127.0.0.1:{lines[0]}{lines[1]}");
+                await ConnectToDevProtocol(uri, "dev tools active port file", chromiumExitedCts.Token).ConfigureAwait(false);
             }
+
+            chromiumExitedCts.Token.ThrowIfCancellationRequested();
+            if (_chromiumProcess.HasExited)
+                throw new ChromiumException($"'{BrowserName}' exited unexpectedly");
+        }
+        catch (Exception exception) when (started && !cancellationToken.IsCancellationRequested && exception is not ChromiumException)
+        {
+            throw new ChromiumException($"'{BrowserName}' failed during startup", exception);
         }
         finally
         {
@@ -785,9 +805,6 @@ public class Converter : IDisposable, IAsyncDisposable
             _chromiumProcess.ErrorDataReceived -= OnChromiumProcessOnErrorDataReceived;
             _chromiumProcess.Exited -= OnChromiumProcessOnExited;
         }
-
-        if (!string.IsNullOrEmpty(chromeException))
-            throw new ChromiumException(chromeException!);
 
         _logger?.Info("'{browser}' started", BrowserName);
         return;
@@ -801,8 +818,6 @@ public class Converter : IDisposable, IAsyncDisposable
 
                 _logger?.Warn("'{browser}' exited unexpectedly, process id: '{processId}' and process exit time: '{exitTime}'", BrowserName, _chromiumProcess.Id, _chromiumProcess.ExitTime.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture));
 
-                var exception = ExceptionHelpers.GetInnerException(Marshal.GetExceptionForHR(_chromiumProcess.ExitCode));
-                chromeException = $"'{BrowserName}' exited unexpectedly{(!string.IsNullOrWhiteSpace(exception) ? $", {exception}" : string.Empty)}";
             }
             finally
             {
@@ -817,15 +832,6 @@ public class Converter : IDisposable, IAsyncDisposable
                     // Ignore 
                 }
 
-                try
-                {
-                    // ReSharper disable once AccessToDisposedClosure
-                    chromiumWaitSignal.Release();
-                }
-                catch 
-                {
-                    // Ignore 
-                }
             }
         }
 
@@ -837,22 +843,29 @@ public class Converter : IDisposable, IAsyncDisposable
 
             if (!args.Data.StartsWith("DevTools listening on")) return;
 
-            // connect to dev-tools, see comment on BeginErrorReadLine call above
-            var uri = new Uri(args.Data.Replace("DevTools listening on ", string.Empty));
-            ConnectToDevProtocol(uri, "data received from error stream", cancellationToken).GetAwaiter().GetResult();
-            try
-            {
-                // ReSharper disable once AccessToDisposedClosure
-                chromiumWaitSignal.Release();
-            }
-            catch 
-            {
-                // Ignore 
-            }
+            devToolsEndpoint.TrySetResult(args.Data.Substring("DevTools listening on ".Length));
         }
         #endregion
     }
     #endregion
+
+    private async Task CleanupFailedStartupAsync()
+    {
+        _browser?.Abort();
+        _browser = null;
+
+        if (IsChromiumRunning)
+        {
+            KillProcessAndChildren(_chromiumProcess!.Id);
+            if (!await Task.Run(() => _chromiumProcess.WaitForExit(5000)).ConfigureAwait(false))
+                throw new ChromiumException($"Could not stop '{BrowserName}' after a failed startup");
+        }
+
+        _chromiumProcess?.Dispose();
+        _chromiumProcess = null;
+        if (_devToolsActivePortFile != null && File.Exists(_devToolsActivePortFile))
+            File.Delete(_devToolsActivePortFile);
+    }
 
     #region GetChromiumLocation
     /// <summary>
@@ -881,8 +894,8 @@ public class Converter : IDisposable, IAsyncDisposable
     /// <exception cref="ChromiumException"></exception>
     private async Task<string[]> ReadDevToolsActiveFileAsync(CancellationToken cancellationToken)
     {
-        var tempTimeout = _conversionTimeout ?? 10000;
-        var timeout = tempTimeout;
+        var tempTimeout = DevToolsActivePortTimeout ?? _conversionTimeout ?? 10000;
+        var stopwatch = Stopwatch.StartNew();
 
         _logger?.Info("Waiting until file '{lockFile}' exists with a timeout of '{timeout}' milliseconds", _devToolsActivePortFile, tempTimeout);
 
@@ -890,9 +903,8 @@ public class Converter : IDisposable, IAsyncDisposable
         {
             if (!File.Exists(_devToolsActivePortFile))
             {
-                timeout -= 5;
                 await Task.Delay(5, cancellationToken).ConfigureAwait(false);
-                if (timeout <= 0)
+                if (stopwatch.ElapsedMilliseconds >= tempTimeout)
                     throw new ChromiumException($"A timeout of '{tempTimeout}' milliseconds exceeded, the file '{_devToolsActivePortFile}' did not exist");
             }
             else
@@ -900,16 +912,18 @@ public class Converter : IDisposable, IAsyncDisposable
                 try
                 {
 #if (NETSTANDARD2_0)
-                    return File.ReadAllLines(_devToolsActivePortFile!);
+                    var lines = File.ReadAllLines(_devToolsActivePortFile!);
 #else
-                    return await File.ReadAllLinesAsync(_devToolsActivePortFile, cancellationToken).ConfigureAwait(false);
+                    var lines = await File.ReadAllLinesAsync(_devToolsActivePortFile, cancellationToken).ConfigureAwait(false);
 #endif
+                    if (lines.Length < 2 || string.IsNullOrWhiteSpace(lines[0]) || string.IsNullOrWhiteSpace(lines[1]))
+                        throw new IOException("DevToolsActivePort file is incomplete");
+                    return lines;
                 }
-                catch (Exception exception)
+                catch (IOException exception)
                 {
-                    timeout -= 5;
                     await Task.Delay(5, cancellationToken).ConfigureAwait(false);
-                    if (timeout <= 0)
+                    if (stopwatch.ElapsedMilliseconds >= tempTimeout)
                         throw new ChromiumException($"A timeout of '{tempTimeout}' milliseconds exceeded, could not read the file '{_devToolsActivePortFile}'", exception);
                 }
             }
@@ -2783,57 +2797,67 @@ public class Converter : IDisposable, IAsyncDisposable
 
         var pids = new List<int> { processId };
 
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        for (var index = 0; index < pids.Count; index++)
         {
-            var query = $"SELECT ProcessId FROM Win32_Process WHERE ParentProcessId = {processId}";
-            using var searcher = new ManagementObjectSearcher(query);
-            using var collection = searcher.Get();
-            foreach (var mo in collection)
-                pids.Add(Convert.ToInt32(mo["ProcessId"]));
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                var query = $"SELECT ProcessId FROM Win32_Process WHERE ParentProcessId = {pids[index]}";
+                using var searcher = new ManagementObjectSearcher(query);
+                using var collection = searcher.Get();
+                foreach (var mo in collection)
+                    pids.Add(Convert.ToInt32(mo["ProcessId"]));
+            }
+            else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) || RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            {
+                try
+                {
+                    var psi = new ProcessStartInfo
+                    {
+                        FileName = "pgrep",
+                        Arguments = $"-P {pids[index]}",
+                        RedirectStandardOutput = true,
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    };
+
+                    using var process = Process.Start(psi);
+                    if (process != null)
+                    {
+                        while (process.StandardOutput.ReadLine() is { } line)
+                        {
+                            if (int.TryParse(line.Trim(), out var pid))
+                                pids.Add(pid);
+                        }
+                        process.WaitForExit();
+                    }
+                }
+                catch (Exception exception)
+                {
+                    _logger?.Error(exception, "Error retrieving child processes on Unix: {error}", exception.Message);
+                }
+            }
         }
-        else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) || RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+
+        pids.Reverse();
+        foreach (var pid in pids)
         {
-            // Linux and macOS approach using native 'pgrep' command
             try
             {
-                var psi = new ProcessStartInfo
+                using var process = Process.GetProcessById(pid);
+                if (!process.HasExited)
                 {
-                    FileName = "pgrep",
-                    Arguments = $"-P {processId}",
-                    RedirectStandardOutput = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-
-                using var process = Process.Start(psi);
-                if (process != null)
-                {
-                    while (process.StandardOutput.ReadLine() is { } line)
-                    {
-                        if (int.TryParse(line.Trim(), out var pid))
-                            pids.Add(pid);
-                    }
-                    process.WaitForExit();
+                    process.Kill();
+                    _logger?.Info("Killed process with id '{processId}'", process.Id);
                 }
+            }
+            catch (ArgumentException)
+            {
+                // The process has already exited.
             }
             catch (Exception exception)
             {
-                _logger?.Error(exception, "Error retrieving child processes on Unix: {error}", exception.Message);
-            }
-        }
-        
-        try
-        {
-            foreach (var process in pids.Select(Process.GetProcessById).Where(process => !process.HasExited))
-            {
-                process.Kill();
-                _logger?.Info("Killed process with id '{processId}'", process.Id);
-            }
-        }
-        catch (Exception exception)
-        {
-            if (!exception.Message.Contains("is not running"))
                 _logger?.Error(exception, "Failed to kill process: {error}", exception.Message);
+            }
         }
     }
     #endregion

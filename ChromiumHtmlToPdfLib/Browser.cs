@@ -107,17 +107,25 @@ internal class Browser : IDisposable, IAsyncDisposable
         // Open a websocket to the browser
         var browserConnection = await Connection.Create(browser.ToString(), timeout, logger, cancellationToken).ConfigureAwait(false);
 
-        var message = new Message { Method = "Target.createTarget" };
-        message.Parameters.Add("url", "about:blank");
+        try
+        {
+            var message = new Message { Method = "Target.createTarget" };
+            message.Parameters.Add("url", "about:blank");
 
-        var result = await browserConnection.SendForResponseAsync(message, cancellationToken).ConfigureAwait(false);
-        var page = Page.FromJson(result);
-        var pageUrl = $"{browser.Scheme}://{browser.Host}:{browser.Port}/devtools/page/{page.Result.TargetId}";
+            var result = await browserConnection.SendForResponseAsync(message, cancellationToken).ConfigureAwait(false);
+            var page = Page.FromJson(result);
+            var pageUrl = $"{browser.Scheme}://{browser.Host}:{browser.Port}/devtools/page/{page.Result.TargetId}";
 
-        // Open a websocket to the page
-        var pageConnection = await Connection.Create(pageUrl, timeout, logger, cancellationToken).ConfigureAwait(false);
+            // Open a websocket to the page
+            var pageConnection = await Connection.Create(pageUrl, timeout, logger, cancellationToken).ConfigureAwait(false);
 
-        return new Browser(logger, browserConnection, pageConnection);
+            return new Browser(logger, browserConnection, pageConnection);
+        }
+        catch
+        {
+            browserConnection.Abort();
+            throw;
+        }
     }
     #endregion
 
@@ -785,6 +793,13 @@ internal class Browser : IDisposable, IAsyncDisposable
     #endregion
 
     #region Dispose
+    internal void Abort()
+    {
+        _pageConnection.Abort();
+        _browserConnection.Abort();
+        _disposed = true;
+    }
+
     /// <summary>
     ///     Performs application-defined tasks associated with freeing, releasing, or resetting unmanaged resources.
     /// </summary>

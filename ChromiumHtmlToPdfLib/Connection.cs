@@ -123,8 +123,16 @@ public class Connection : IDisposable, IAsyncDisposable
     internal static async Task<Connection> Create(string url, int timeout, Logger? logger, CancellationToken cancellationToken)
     {
         var connection = new Connection(url, timeout, logger);
-        await connection.StartAsync(cancellationToken).ConfigureAwait(false);
-        return connection;
+        try
+        {
+            await connection.StartAsync(cancellationToken).ConfigureAwait(false);
+            return connection;
+        }
+        catch
+        {
+            connection.Abort();
+            throw;
+        }
     }
 
     private async Task StartAsync(CancellationToken cancellationToken)
@@ -265,7 +273,7 @@ public class Connection : IDisposable, IAsyncDisposable
 
             await _webSocket.SendAsync(MessageToBytes(message), WebSocketMessageType.Text, true, linkedCts.Token).ConfigureAwait(false);
 
-            tcs.Task.Wait(cancellationToken);
+            tcs.Task.Wait(linkedCts.Token);
 
             return tcs.Task.Result;
         }
@@ -332,6 +340,12 @@ public class Connection : IDisposable, IAsyncDisposable
     #endregion
 
     #region InternalDisposeAsync
+    internal void Abort()
+    {
+        _webSocket.Abort();
+        Dispose();
+    }
+
     /// <summary>
     ///     Closes the websocket connection
     /// </summary>
